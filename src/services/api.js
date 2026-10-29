@@ -18,7 +18,15 @@ export const SERVER_BASE_URL = API_BASE_URL.replace(/\/api$/, "");
 // Helper to construct secure document streaming URL
 export const getFileUrl = (fileIdOrName) => {
   if (!fileIdOrName) return "";
-  return `${API_BASE_URL}/files/${fileIdOrName}`;
+  if (fileIdOrName.startsWith("http://") || fileIdOrName.startsWith("https://") || fileIdOrName.startsWith("blob:")) {
+    return fileIdOrName;
+  }
+  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+  const query = token ? `?token=${encodeURIComponent(token)}` : "";
+  if (fileIdOrName.startsWith("/uploads/")) {
+    return `${SERVER_BASE_URL}${fileIdOrName}`;
+  }
+  return `${API_BASE_URL}/files/${fileIdOrName}${query}`;
 };
 
 // Pre-configured Axios instance

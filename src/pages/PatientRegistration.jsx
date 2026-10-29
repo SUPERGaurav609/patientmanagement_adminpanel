@@ -57,7 +57,7 @@ const patientRegistrationSchema = z.object({
   ipNo: z.string().optional(),
   dischargeRemarks: z.string().optional(),
   personalDetails: z.object({
-    name: z.string().min(2, "Patient name is required"),
+    name: z.string().trim().min(2, "Patient name must be at least 2 characters"),
     fatherGuardianName: z.string().optional(),
     age: z.preprocess(
       (val) => (val === "" || val === null || val === undefined ? undefined : Number(val)),
@@ -69,21 +69,26 @@ const patientRegistrationSchema = z.object({
     dob: z.string().optional(),
   }),
   contactDetails: z.object({
-    mobile: z
-      .string()
-      .regex(/^[6-9]\d{9}$/, "Mobile number must be exactly 10 digits starting with 6, 7, 8, or 9"),
+    mobile: z.preprocess(
+      (val) => (typeof val === "string" ? val.replace(/\D/g, "") : val),
+      z.string().regex(/^[6-9]\d{9}$/, "Mobile number must be exactly 10 digits starting with 6, 7, 8, or 9")
+    ),
     email: z
       .string()
+      .trim()
       .email("Please enter a valid email address")
       .or(z.literal(""))
+      .nullable()
       .optional(),
     address: z.string().optional(),
     city: z.string().optional(),
     state: z.string().optional(),
     pincode: z
       .string()
+      .trim()
       .regex(/^\d{6}$/, "Pincode must be a valid 6-digit code")
       .or(z.literal(""))
+      .nullable()
       .optional(),
   }),
   hospitalDetails: z.object({
@@ -100,11 +105,15 @@ const patientRegistrationSchema = z.object({
   }),
   admissionDetails: z.object({
     admissionDate: z.string().min(1, "Date of Admission is required"),
-    dischargeDate: z.string().optional(),
+    dischargeDate: z.string().nullable().optional(),
   }).refine(
     (data) => {
-      if (data.admissionDate && data.dischargeDate) {
-        return new Date(data.dischargeDate) >= new Date(data.admissionDate);
+      if (data.admissionDate && data.dischargeDate && typeof data.dischargeDate === "string" && data.dischargeDate.trim() !== "") {
+        const a = new Date(data.admissionDate).getTime();
+        const d = new Date(data.dischargeDate).getTime();
+        if (!isNaN(a) && !isNaN(d)) {
+          return d >= a;
+        }
       }
       return true;
     },
@@ -162,6 +171,7 @@ export const PatientRegistration = () => {
     handleSubmit,
     control,
     trigger,
+    setValue,
     reset,
     formState: { errors },
   } = useForm({
@@ -231,6 +241,7 @@ export const PatientRegistration = () => {
   const watchedName = useWatch({ control, name: "personalDetails.name" });
   const watchedAge = useWatch({ control, name: "personalDetails.age" });
   const watchedGender = useWatch({ control, name: "personalDetails.gender" });
+  const watchedCr = useWatch({ control, name: "crNo" });
   const watchedMobile = useWatch({ control, name: "contactDetails.mobile" });
   const watchedCity = useWatch({ control, name: "contactDetails.city" });
   const watchedDoctor = useWatch({ control, name: "doctorDetails.doctorName" });
@@ -327,11 +338,62 @@ export const PatientRegistration = () => {
     navigate("/dashboard");
   };
 
+  const onInvalid = (formErrors) => {
+    console.error("Form validation errors on submit:", formErrors);
+
+    let targetStep = 1;
+    let errorMsg = "Please fill all required fields correctly.";
+
+    if (formErrors.crNo) {
+      targetStep = 1;
+      errorMsg = formErrors.crNo.message || "CR Number is required.";
+    } else if (formErrors.personalDetails) {
+      targetStep = 1;
+      const p = formErrors.personalDetails;
+      errorMsg = p.name?.message || p.age?.message || p.gender?.message || "Please check personal details in Step 1.";
+    } else if (formErrors.contactDetails) {
+      targetStep = 1;
+      const c = formErrors.contactDetails;
+      errorMsg = c.mobile?.message || c.email?.message || c.pincode?.message || "Please check contact details in Step 1.";
+    } else if (formErrors.admissionDetails || formErrors.wardDetails || formErrors.doctorDetails) {
+      targetStep = 2;
+      const a = formErrors.admissionDetails;
+      errorMsg = a?.admissionDate?.message || a?.dischargeDate?.message || "Please check admission details in Step 2.";
+    } else if (formErrors.diagnosis || formErrors.investigationDetails || formErrors.opdFindings) {
+      targetStep = 3;
+      errorMsg = "Please check diagnosis details in Step 3.";
+    } else {
+      targetStep = 4;
+      errorMsg = "Please check treatment and medications in Step 4.";
+    }
+
+    setCurrentStep(targetStep);
+    showToast(errorMsg, "error");
+    window.scrollTo({ top: 120, behavior: "smooth" });
+  };
+
+  const handleFormSubmit = (e) => {
+    if (e && e.preventDefault) {
+      e.preventDefault();
+    }
+    console.log("Submitting form with full validation...");
+    handleSubmit(onSubmit, onInvalid)(e);
+  };
+
   const onSubmit = async (data) => {
     setIsSubmitting(true);
     try {
+      // Strip empty medication rows before sending
+      const cleanedMedications = (data.medications || []).filter(
+        (m) => m && m.medicine && m.medicine.trim() !== ""
+      );
+      const payload = {
+        ...data,
+        medications: cleanedMedications,
+      };
+
       // 1. Submit patient payload to backend Express API
-      const response = await patientService.createPatient(data);
+      const response = await patientService.createPatient(payload);
 
       if (response.success && response.data) {
         const createdPatient = response.data;
@@ -339,9 +401,10 @@ export const PatientRegistration = () => {
         // 2. Upload any selected files to backend upload endpoint if present
         if (selectedRawFiles.length > 0) {
           for (const item of selectedRawFiles) {
-            if (item.rawFile) {
+            const raw = item.rawFile || (item instanceof File ? item : null);
+            if (raw) {
               try {
-                await uploadService.uploadFile(createdPatient._id, item.rawFile);
+                await uploadService.uploadCategoryDocument(createdPatient._id, raw, "Investigation");
               } catch (fileErr) {
                 console.error("File upload failed:", fileErr);
               }
@@ -375,75 +438,88 @@ export const PatientRegistration = () => {
   // SUCCESS SCREEN: CLINICAL ADMISSION SLIP (WITH PRINT SUPPORT)
   if (registeredSuccess) {
     return (
-      <div className="flex flex-col gap-6 max-w-4xl mx-auto py-6 animate-fade-in">
+      <div className="flex flex-col gap-6 max-w-5xl mx-auto py-6 animate-fade-in">
         <Breadcrumb items={[{ label: "Patients", path: "/patients" }, { label: "Registration Complete" }]} />
 
         {/* Printable Admission Slip Card */}
         <div className="bg-white rounded-3xl border border-blue-200/80 shadow-[0_8px_30px_rgba(10,80,180,0.08)] overflow-hidden print:border-none print:shadow-none">
-          {/* Header Banner */}
-          <div className="bg-gradient-to-r from-[#0a6cf0] via-[#0095ff] to-sky-500 text-white p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center shrink-0 border border-white/30 shadow-inner">
-                <CheckCircle2 className="w-9 h-9 text-white animate-bounce" />
+          {/* Header Banner (Fully responsive - never clips buttons) */}
+          <div className="bg-gradient-to-r from-[#0a6cf0] via-[#0084ff] to-[#00a3ff] text-white p-6 sm:p-7 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center shrink-0 border border-white/30 shadow-inner">
+                <CheckCircle2 className="w-8 h-8 sm:w-9 sm:h-9 text-white animate-bounce" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-white/20 text-white text-xs font-semibold backdrop-blur-xs mb-1">
                   <Sparkles className="w-3.5 h-3.5 text-amber-300" /> Patient Intake Completed
                 </span>
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight">Patient Registered Successfully</h1>
+                <h1 className="text-xl sm:text-2xl font-black tracking-tight truncate">
+                  Patient Registered Successfully
+                </h1>
                 <p className="text-xs sm:text-sm text-blue-100 mt-0.5">
                   Official clinical intake card generated and archived in Hospital Database.
                 </p>
               </div>
             </div>
 
-            {/* Print Action on Top */}
-            <div className="flex items-center gap-2 print:hidden">
+            {/* Print Action Buttons (Responsive & Wrap-safe - Never clipped) */}
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full lg:w-auto shrink-0 justify-start lg:justify-end print:hidden">
               <button
+                type="button"
                 onClick={() => setShowDischargeModal(true)}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-600 text-white font-bold text-xs sm:text-sm shadow-md hover:bg-purple-700 transition-all cursor-pointer shrink-0"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all cursor-pointer whitespace-nowrap border border-purple-400/30"
+                title="Open Single-Page A4 Discharge Dossier"
               >
-                <FileText className="w-4 h-4" /> Single Page A4 Discharge Slip
+                <FileText className="w-4 h-4 text-purple-200" />
+                <span>Discharge Slip</span>
               </button>
               <button
+                type="button"
                 onClick={handlePrintSlip}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-[#0a6cf0] font-bold text-xs sm:text-sm shadow-md hover:bg-blue-50 transition-all cursor-pointer shrink-0"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-blue-50 active:scale-95 text-[#0a6cf0] font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all cursor-pointer whitespace-nowrap"
+                title="Print Admission Slip"
               >
-                <Printer className="w-4 h-4" /> Print Admission Slip
+                <Printer className="w-4 h-4 text-[#0a6cf0]" />
+                <span>Print Admission Slip</span>
               </button>
             </div>
           </div>
 
           {/* Slip Body */}
-          <div className="p-6 sm:p-8 flex flex-col gap-6">
+          <div className="p-6 sm:p-7 flex flex-col gap-6">
             {/* Authoritative CR Number Highlight Box */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-5 rounded-2xl bg-[#f0f6fe] border border-blue-200/80">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-blue-50/90 via-sky-50/50 to-indigo-50/60 border border-blue-200/90 shadow-2xs">
               <div className="flex flex-col">
-                <span className="text-[11px] font-bold tracking-widest text-slate-500 uppercase">
+                <span className="text-[10.5px] font-extrabold tracking-wider text-slate-500 uppercase">
                   Central Registration & IP Numbers
                 </span>
-                <div className="flex items-center gap-4 mt-0.5">
-                  <span className="text-2xl sm:text-3xl font-mono font-black text-[#0a6cf0] tracking-wider">
+                <div className="flex flex-wrap items-baseline gap-3 mt-1">
+                  <span className="text-2xl sm:text-3xl font-mono font-black text-[#0a6cf0] tracking-tight">
                     CR: {registeredSuccess.crNo}
                   </span>
                   {registeredSuccess.ipNo && (
-                    <span className="text-2xl sm:text-3xl font-mono font-black text-purple-700 tracking-wider">
+                    <span className="text-xl sm:text-2xl font-mono font-black text-purple-700 tracking-tight">
                       IP: {registeredSuccess.ipNo}
                     </span>
                   )}
                 </div>
-                <span className="text-xs text-slate-500 mt-1">
-                  Unique Medical Record Identifiers • Manually recorded
+                <span className="text-[11px] text-slate-500 mt-0.5">
+                  Permanent Medical Record Identity • Archived in Hospital Registry
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                  Status: {registeredSuccess.status || "Admitted"}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs">
+                  ● Status: {registeredSuccess.status || "Admitted"}
                 </span>
-                <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300">
+                <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300 shadow-2xs">
                   {registeredSuccess.wardDetails?.ward || "General Ward"}
                 </span>
+                {registeredSuccess.wardDetails?.bedNumber && (
+                  <span className="px-3 py-1.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-300 shadow-2xs">
+                    Bed: {registeredSuccess.wardDetails.bedNumber}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -520,6 +596,35 @@ export const PatientRegistration = () => {
               </div>
             )}
 
+            {/* Attached Scans & Documents Notice */}
+            {selectedRawFiles.length > 0 && (
+              <div className="p-4 rounded-xl bg-purple-50/70 border border-purple-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 border border-purple-200 shadow-2xs">
+                    <FileText className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      {selectedRawFiles.length} Medical File(s) / Scan(s) Attached
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Saved directly in Patient Dossier under <strong>Scans & Files</strong>.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  icon={Eye}
+                  onClick={() => navigate(`/patients/${registeredSuccess._id}?tab=documents`)}
+                  className="cursor-pointer text-xs shrink-0"
+                >
+                  View Files
+                </Button>
+              </div>
+            )}
+
             {/* Action Buttons for User Navigation */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100 print:hidden">
               <Button
@@ -582,7 +687,7 @@ export const PatientRegistration = () => {
                 {watchedName?.trim() ? watchedName : "New Patient Registration"}
               </h1>
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#0a6cf0] border border-blue-200">
-                CR: Auto-Generated
+                {watchedCr || "CR: Pending"}
               </span>
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5 flex-wrap">
@@ -616,7 +721,7 @@ export const PatientRegistration = () => {
             size="sm"
             icon={isSubmitting ? Loader2 : Save}
             disabled={isSubmitting}
-            onClick={handleSubmit(onSubmit)}
+            onClick={handleFormSubmit}
             className="bg-gradient-to-r from-[#0a6cf0] to-[#0095ff] shadow-md shadow-blue-500/20 cursor-pointer"
           >
             {isSubmitting ? "Registering..." : "Save Patient"}
@@ -677,7 +782,16 @@ export const PatientRegistration = () => {
       </div>
 
       {/* MAIN FORM BODY */}
-      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-6">
+      <form
+        onSubmit={handleFormSubmit}
+        onKeyDown={(e) => {
+          // Prevent accidental form submission when pressing Enter inside single-line inputs or datalists
+          if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") {
+            e.preventDefault();
+          }
+        }}
+        className="flex flex-col gap-6"
+      >
 
         {/* =========================================================================
             PHASE 1: PATIENT IDENTITY & CONTACT (PROPOSAL POINTS 4, 5, 6, 7)
@@ -692,7 +806,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Patient Personal Details</h2>
-                  <p className="text-xs text-slate-500">Demographic identity & vital personal parameters (Proposal Point 5)</p>
+                  <p className="text-xs text-slate-500">Demographic identity & vital personal parameters</p>
                 </div>
               </div>
 
@@ -742,7 +856,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Contact & Address Details</h2>
-                  <p className="text-xs text-slate-500">Communication lines & geographical residence (Proposal Point 6)</p>
+                  <p className="text-xs text-slate-500">Communication lines &  residence</p>
                 </div>
               </div>
 
@@ -804,8 +918,7 @@ export const PatientRegistration = () => {
                   <div>
                     <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                       CR Number & IP Number
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-300">
-                      </span>
+                     
                     </h2>
                   </div>
                 </div>
@@ -865,7 +978,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Ward & Bed Details</h2>
-                  <p className="text-xs text-slate-500">Clinical ward assignment & bed allocation (Proposal Point 8)</p>
+                  <p className="text-xs text-slate-500">Clinical ward assignment & bed allocation</p>
                 </div>
               </div>
 
@@ -892,7 +1005,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Doctor & Department Details</h2>
-                  <p className="text-xs text-slate-500">Assigned medical consultant & specialty department (Proposal Point 9)</p>
+                  <p className="text-xs text-slate-500">Assigned medical consultant & specialty department</p>
                 </div>
               </div>
 
@@ -938,7 +1051,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Admission & Discharge Dates</h2>
-                  <p className="text-xs text-slate-500">Clinical admission timeline & active status (Proposal Points 10, 11, 21)</p>
+                  <p className="text-xs text-slate-500">Clinical admission timeline & active status</p>
                 </div>
               </div>
 
@@ -979,7 +1092,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Clinical Diagnosis & Examination</h2>
-                  <p className="text-xs text-slate-500">Diagnostic formulation, presenting symptoms & physical vitals (Points 12, 13, 14)</p>
+                  <p className="text-xs text-slate-500">Diagnostic formulation, presenting symptoms & physical vitals</p>
                 </div>
               </div>
 
@@ -1013,13 +1126,7 @@ export const PatientRegistration = () => {
                         key={cIdx}
                         onClick={() => {
                           const curr = control._formValues.diagnosis?.presentingComplaints || "";
-                          reset({
-                            ...control._formValues,
-                            diagnosis: {
-                              ...control._formValues.diagnosis,
-                              presentingComplaints: curr ? `${curr}, ${comp}` : comp,
-                            },
-                          });
+                          setValue("diagnosis.presentingComplaints", curr ? `${curr}, ${comp}` : comp, { shouldDirty: true });
                         }}
                         className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] border border-slate-200 cursor-pointer"
                       >
@@ -1045,7 +1152,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">OPD Consultation Findings</h2>
-                  <p className="text-xs text-slate-500">Outpatient clinical review & observations (Proposal Point 19)</p>
+                  <p className="text-xs text-slate-500">Outpatient clinical review & observations</p>
                 </div>
               </div>
 
@@ -1064,7 +1171,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Diagnostic Investigation Details</h2>
-                  <p className="text-xs text-slate-500">Laboratory, Pathology, ECG & Radiology reports (Proposal Point 15)</p>
+                  <p className="text-xs text-slate-500">Laboratory, Pathology, ECG & Radiology reports</p>
                 </div>
               </div>
 
@@ -1090,7 +1197,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Treatment, Procedure & Hospital Course</h2>
-                  <p className="text-xs text-slate-500">Interventions, surgeries & day-to-day progression (Points 16, 17, 20)</p>
+                  <p className="text-xs text-slate-500">Interventions, surgeries & day-to-day progression</p>
                 </div>
               </div>
 
@@ -1130,7 +1237,7 @@ export const PatientRegistration = () => {
                   </div>
                   <div>
                     <h2 className="text-sm sm:text-base font-bold text-slate-900">Advice & Medication Details (Rx Table)</h2>
-                    <p className="text-xs text-slate-500">Prescription table & dosage plan (Proposal Point 23)</p>
+                    <p className="text-xs text-slate-500">Prescription table & dosage plan</p>
                   </div>
                 </div>
 
@@ -1204,7 +1311,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Doctor Comments & Follow-up Instructions</h2>
-                  <p className="text-xs text-slate-500">Consultant review, biopsy & review plan (Points 22, 24, 25)</p>
+                  <p className="text-xs text-slate-500">Consultant review, biopsy & review plan</p>
                 </div>
               </div>
 
@@ -1239,10 +1346,7 @@ export const PatientRegistration = () => {
                         type="button"
                         key={rIdx}
                         onClick={() => {
-                          reset({
-                            ...control._formValues,
-                            dischargeRemarks: rem,
-                          });
+                          setValue("dischargeRemarks", rem, { shouldDirty: true });
                         }}
                         className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 text-amber-900 text-[10.5px] font-medium border border-amber-200 shadow-2xs transition-all cursor-pointer"
                         title={rem}
@@ -1288,7 +1392,7 @@ export const PatientRegistration = () => {
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">Upload Images & Scans</h2>
-                  <p className="text-xs text-slate-500">Radiology X-Rays, CT Scans, ECG Strips & Reports (Proposal Point 18)</p>
+                  <p className="text-xs text-slate-500">Radiology X-Rays, CT Scans, ECG Strips & Reports</p>
                 </div>
               </div>
 
@@ -1328,6 +1432,7 @@ export const PatientRegistration = () => {
           <div className="flex items-center gap-3">
             {currentStep < 4 ? (
               <Button
+                key={`continue-step-${currentStep}`}
                 type="button"
                 variant="primary"
                 icon={ArrowRight}
@@ -1338,11 +1443,13 @@ export const PatientRegistration = () => {
               </Button>
             ) : (
               <Button
-                type="submit"
+                key="complete-registration-btn"
+                type="button"
                 variant="primary"
                 size="lg"
                 icon={isSubmitting ? Loader2 : Save}
                 disabled={isSubmitting}
+                onClick={handleFormSubmit}
                 className="cursor-pointer bg-gradient-to-r from-[#0a6cf0] to-[#0095ff] shadow-lg shadow-blue-500/25 px-8"
               >
                 {isSubmitting ? "Registering Patient..." : "Complete & Save Registration"}

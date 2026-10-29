@@ -70,9 +70,8 @@ export const ReportHub = () => {
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#e8f2fe] text-[#0a6cf0] border border-blue-200/60">
-              <Sparkles className="w-3 h-3" /> Module 8: Proposal Point 30
+              <Sparkles className="w-3 h-3" /> Reports Page
             </span>
-            <span className="text-xs text-slate-400 font-mono">Hospital Analytics Center</span>
           </div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2.5">
             <FileText className="w-6 h-6 text-[#0a6cf0]" />

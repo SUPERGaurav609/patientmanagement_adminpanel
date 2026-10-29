@@ -488,7 +488,7 @@ export const PatientEdit = () => {
               </div>
               <div>
                 <h2 className="text-base font-black text-slate-900">Phase 1: Patient Identity & Contact Details</h2>
-                <p className="text-xs text-slate-500">Demographic parameters, legal guardian & residential address (Points 2, 5, 6)</p>
+                <p className="text-xs text-slate-500">Demographic parameters, legal guardian & residential address</p>
               </div>
             </div>
 
@@ -625,7 +625,7 @@ export const PatientEdit = () => {
               </div>
               <div>
                 <h2 className="text-base font-black text-slate-900">Phase 2: Hospital Allocation & Treating Team</h2>
-                <p className="text-xs text-slate-500">Internal tracking numbers, ward allocation, doctors & admission dates (Points 4, 7, 8, 9, 10, 11)</p>
+                <p className="text-xs text-slate-500">Internal tracking numbers, ward allocation, doctors & admission dates</p>
               </div>
             </div>
 
@@ -737,7 +737,7 @@ export const PatientEdit = () => {
 
               {/* Admission Date */}
               <Input
-                label="Date of Admission (Point 10)"
+                label="Date of Admission"
                 type="date"
                 value={formData.admissionDate}
                 onChange={(e) => setFormData({ ...formData, admissionDate: e.target.value })}
@@ -745,7 +745,7 @@ export const PatientEdit = () => {
 
               {/* Discharge Date */}
               <Input
-                label="Date of Discharge (Point 11)"
+                label="Date of Discharge"
                 type="date"
                 value={formData.dischargeDate}
                 onChange={(e) => setFormData({ ...formData, dischargeDate: e.target.value })}
@@ -786,7 +786,7 @@ export const PatientEdit = () => {
               </div>
               <div>
                 <h2 className="text-base font-black text-slate-900">Phase 3: Clinical Diagnosis & Diagnostic Investigations</h2>
-                <p className="text-xs text-slate-500">Provisional diagnosis, vitals, OPD consultation & lab findings (Points 12, 13, 14, 15, 19, 25)</p>
+                <p className="text-xs text-slate-500">Provisional diagnosis, vitals, OPD consultation & lab findings</p>
               </div>
             </div>
 
@@ -811,7 +811,7 @@ export const PatientEdit = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {/* Presenting Complaints */}
                 <Textarea
-                  label="Presenting Complaints (Point 13)"
+                  label="Presenting Complaints"
                   rows={3}
                   value={formData.presentingComplaints}
                   onChange={(e) => setFormData({ ...formData, presentingComplaints: e.target.value })}
@@ -820,7 +820,7 @@ export const PatientEdit = () => {
 
                 {/* Physical Findings & Vitals */}
                 <Textarea
-                  label="Physical Findings & Vitals (Point 14)"
+                  label="Physical Findings & Vitals"
                   rows={3}
                   value={formData.physicalFindings}
                   onChange={(e) => setFormData({ ...formData, physicalFindings: e.target.value })}
@@ -831,7 +831,7 @@ export const PatientEdit = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {/* OPD Consultation Findings */}
                 <Textarea
-                  label="OPD Consultation Findings (Point 19)"
+                  label="OPD Consultation Findings"
                   rows={3}
                   value={formData.opdFindings}
                   onChange={(e) => setFormData({ ...formData, opdFindings: e.target.value })}
@@ -840,7 +840,7 @@ export const PatientEdit = () => {
 
                 {/* Diagnostic Investigations */}
                 <Textarea
-                  label="Investigation Details (Point 15)"
+                  label="Investigation Details"
                   rows={3}
                   value={formData.investigationDetails}
                   onChange={(e) => setFormData({ ...formData, investigationDetails: e.target.value })}
@@ -850,7 +850,7 @@ export const PatientEdit = () => {
 
               {/* Histopathology Details */}
               <Textarea
-                label="Histopathology Details (Point 25)"
+                label="Histopathology Details"
                 rows={2}
                 value={formData.histopathologyDetails}
                 onChange={(e) => setFormData({ ...formData, histopathologyDetails: e.target.value })}
@@ -892,7 +892,7 @@ export const PatientEdit = () => {
               </div>
               <div>
                 <h2 className="text-base font-black text-slate-900">Phase 4: Treatment Protocols, Procedures & Follow-Up</h2>
-                <p className="text-xs text-slate-500">Therapies, surgeries, inpatient course, doctor remarks & review date (Points 16, 17, 20, 21, 22, 24)</p>
+                <p className="text-xs text-slate-500">Therapies, surgeries, inpatient course, doctor remarks & review date</p>
               </div>
             </div>
 
@@ -900,7 +900,7 @@ export const PatientEdit = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {/* Treatment Details */}
                 <Textarea
-                  label="Treatment Details (Point 16)"
+                  label="Treatment Details"
                   rows={3}
                   value={formData.treatmentDetails}
                   onChange={(e) => setFormData({ ...formData, treatmentDetails: e.target.value })}
@@ -909,7 +909,7 @@ export const PatientEdit = () => {
 
                 {/* Operation / Procedure Details */}
                 <Textarea
-                  label="Operation / Procedure Details (Point 17)"
+                  label="Operation / Procedure Details"
                   rows={3}
                   value={formData.operationProcedureDetails}
                   onChange={(e) => setFormData({ ...formData, operationProcedureDetails: e.target.value })}
@@ -920,7 +920,7 @@ export const PatientEdit = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {/* Course in Hospital */}
                 <Textarea
-                  label="Course in Hospital (Point 20)"
+                  label="Course in Hospital"
                   rows={3}
                   value={formData.courseInHospital}
                   onChange={(e) => setFormData({ ...formData, courseInHospital: e.target.value })}
@@ -976,7 +976,7 @@ export const PatientEdit = () => {
 
               {/* Doctor's Comments */}
               <Textarea
-                label="Doctor's Comments & Advice (Point 22)"
+                label="Doctor's Comments & Advice"
                 rows={2}
                 value={formData.doctorComments}
                 onChange={(e) => setFormData({ ...formData, doctorComments: e.target.value })}
@@ -986,7 +986,7 @@ export const PatientEdit = () => {
               {/* Follow-up Details Card */}
               <div className="p-4 rounded-2xl bg-[#f0f6fe]/40 border border-blue-100 grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <Input
-                  label="Follow-Up Date (Point 24)"
+                  label="Follow-Up Date"
                   type="date"
                   value={formData.followUpDate}
                   onChange={(e) => setFormData({ ...formData, followUpDate: e.target.value })}

@@ -34,6 +34,7 @@ import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Breadcrumb } from "../components/ui/Breadcrumb";
 import { EmptyState } from "../components/ui/EmptyState";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import DischargePrintModal from "../components/patient/DischargePrintModal";
 import {
   DISEASES_SUGGESTIONS,
@@ -192,7 +193,8 @@ export const MedicalHistory = () => {
       }
     } catch (err) {
       console.error("Add visit error:", err);
-      showToast("Failed to record visit entry", "error");
+      const errMsg = err.response?.data?.message || err.message || "Failed to record visit entry";
+      showToast(errMsg, "error");
     } finally {
       setIsSubmittingVisit(false);
     }
@@ -345,7 +347,7 @@ export const MedicalHistory = () => {
             title="Single Page A4 Discharge Summary & Print"
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Discharge Slip (A4)</span>
+            <span>Discharge Slip</span>
           </button>
 
           <Button
@@ -487,11 +489,12 @@ export const MedicalHistory = () => {
                           Print Slip
                         </Button>
                         <Button
-                          variant="danger"
+                          variant="delete"
                           size="xs"
                           icon={Trash2}
                           onClick={() => setDeleteVisitCandidate(visit)}
-                          className="cursor-pointer bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white border border-rose-200"
+                          title="Delete Visit Record"
+                          className="cursor-pointer font-bold"
                         >
                           Delete
                         </Button>
@@ -664,11 +667,12 @@ export const MedicalHistory = () => {
                           Print Slip
                         </Button>
                         <Button
-                          variant="danger"
+                          variant="delete"
                           size="xs"
                           icon={Trash2}
                           onClick={() => setDeleteVisitCandidate(v)}
-                          className="cursor-pointer bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white border border-rose-200"
+                          title="Delete Visit Record"
+                          className="cursor-pointer font-bold"
                         >
                           Delete
                         </Button>

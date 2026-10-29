@@ -40,11 +40,13 @@ import { Button, actionBtnStyles, actionBadgeBtnStyles } from "../components/ui/
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { getPatientStatus } from "../utils/helpers";
 import { NEUROSURGERY_WARDS } from "../data/clinicalMasterData";
+import DischargePrintModal from "../components/patient/DischargePrintModal";
 
 export const AdvancedSearch = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const [printDossierCandidate, setPrintDossierCandidate] = useState(null);
 
   // Search filter state initialized from URL query parameters
   const [filters, setFilters] = useState({
@@ -67,6 +69,12 @@ export const AdvancedSearch = () => {
 
   const [patients, setPatients] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 1 });
+  const [stats, setStats] = useState({
+    total: 0,
+    admitted: 0,
+    discharged: 0,
+    underTreatment: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
@@ -116,7 +124,12 @@ export const AdvancedSearch = () => {
         }
       });
 
-      setSearchParams(urlParams);
+      // Only sync searchParams if query string actually changed to prevent re-render loops
+      const currentQuery = searchParams.toString();
+      const newQuery = new URLSearchParams(urlParams).toString();
+      if (currentQuery !== newQuery) {
+        setSearchParams(urlParams, { replace: true });
+      }
 
       const res = await reportService.getAdvancedSearch(activeParams);
       if (res.success && res.data) {
@@ -149,7 +162,7 @@ export const AdvancedSearch = () => {
     } finally {
       setLoading(false);
     }
-  }, [filters, pagination.limit, setSearchParams, showToast]);
+  }, [filters, pagination.limit, searchParams, setSearchParams, showToast]);
 
   // Initial load on mount
   useEffect(() => {
@@ -292,9 +305,8 @@ export const AdvancedSearch = () => {
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#e8f2fe] text-[#0a6cf0] border border-blue-200/60">
-              <Sparkles className="w-3 h-3" /> Module 5: Proposal Point 26
+              <Sparkles className="w-3 h-3" /> Patient Search
             </span>
-            <span className="text-xs text-slate-400 font-mono">Live Database Search</span>
           </div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2.5">
             <Search className="w-6 h-6 text-[#0a6cf0]" />
@@ -938,15 +950,14 @@ export const AdvancedSearch = () => {
                             >
                               <History className="w-4 h-4" />
                             </Link>
-                            <a
-                              href={reportService.getPatientPdfUrl(p._id)}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="Print / Download PDF Case Sheet"
+                            <button
+                              type="button"
+                              onClick={() => setPrintDossierCandidate(p)}
+                              title="Preview & Print Discharge Dossier (A4)"
                               className={actionBtnStyles.print}
                             >
                               <Printer className="w-4 h-4" />
-                            </a>
+                            </button>
                             <button
                               type="button"
                               onClick={() => setDeleteCandidate(p)}
@@ -1038,14 +1049,14 @@ export const AdvancedSearch = () => {
                       >
                         <Edit3 className="w-3.5 h-3.5" /> Edit
                       </Link>
-                      <a
-                        href={reportService.getPatientPdfUrl(p._id)}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => setPrintDossierCandidate(p)}
                         className={actionBadgeBtnStyles.print}
+                        title="Preview & Print Discharge Slip"
                       >
                         <Printer className="w-3.5 h-3.5" /> Print
-                      </a>
+                      </button>
                       <button
                         type="button"
                         onClick={() => setDeleteCandidate(p)}
@@ -1130,6 +1141,13 @@ export const AdvancedSearch = () => {
         confirmText={isDeleting ? "Deleting..." : "Delete Record"}
         variant="danger"
         isLoading={isDeleting}
+      />
+
+      {/* DEDICATED SINGLE-PAGE A4 DISCHARGE DOSSIER PREVIEW & PRINT MODAL */}
+      <DischargePrintModal
+        isOpen={!!printDossierCandidate}
+        onClose={() => setPrintDossierCandidate(null)}
+        patient={printDossierCandidate}
       />
     </div>
   );

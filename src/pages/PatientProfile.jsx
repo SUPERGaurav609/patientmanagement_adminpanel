@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Printer,
   Edit3,
@@ -38,6 +38,7 @@ import {
 import { patientService } from "../services/patientService";
 import { historyService } from "../services/historyService";
 import { uploadService } from "../services/uploadService";
+import reportService from "../services/reportService";
 import { useToast } from "../hooks/useToast";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
@@ -58,13 +59,34 @@ import {
   DISCHARGE_REMARKS_SUGGESTIONS,
 } from "../data/clinicalMasterData";
 import DischargePrintModal from "../components/patient/DischargePrintModal";
+import FilePreviewModal from "../components/patient/FilePreviewModal";
 
 export const PatientProfile = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState("dossier"); // "dossier", "timeline", "medications", "documents"
+  const urlTab = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState(
+    urlTab && ["dossier", "timeline", "medications", "documents"].includes(urlTab) ? urlTab : "dossier"
+  );
+
+  useEffect(() => {
+    const tabParam = searchParams.get("tab");
+    if (tabParam && ["dossier", "timeline", "medications", "documents"].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
+
+  const handleTabChange = (newTab) => {
+    setActiveTab(newTab);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("tab", newTab);
+      return next;
+    }, { replace: true });
+  };
   const [loading, setLoading] = useState(true);
   const [patient, setPatient] = useState(null);
   const [showDischargeSlip, setShowDischargeSlip] = useState(false);
@@ -86,9 +108,10 @@ export const PatientProfile = () => {
   const [visitSearch, setVisitSearch] = useState("");
   const [visitTypeFilter, setVisitTypeFilter] = useState("All");
 
-  // Document Category Filter & Delete
+  // Document Category Filter & Delete & Preview
   const [docCategoryFilter, setDocCategoryFilter] = useState("All");
   const [deleteDocCandidate, setDeleteDocCandidate] = useState(null);
+  const [previewFile, setPreviewFile] = useState(null);
 
   // Patient & Visit Delete states
   const [showDeletePatientModal, setShowDeletePatientModal] = useState(false);
@@ -99,17 +122,15 @@ export const PatientProfile = () => {
   // Active Visit for Printable / Detail Modal
   const [selectedVisit, setSelectedVisit] = useState(null);
 
-  // Add Visit Modal State
-  const [showAddVisitModal, setShowAddVisitModal] = useState(false);
-  const [isSubmittingVisit, setIsSubmittingVisit] = useState(false);
-  const [visitForm, setVisitForm] = useState({
-    visitDate: "",
-    visitType: "",
-    doctorName: "",
-    departmentName: "",
-    ward: "",
-    bedNumber: "",
-    diagnosis: "",
+  // Add Visit Modal State & Initializer Helper
+  const getInitialVisitForm = (pat) => ({
+    visitDate: new Date().toISOString().split("T")[0],
+    visitType: "OPD",
+    doctorName: pat?.doctorDetails?.doctorName || "Dr. Vikramaditya Roy",
+    departmentName: pat?.doctorDetails?.departmentName || "Neurosurgery",
+    ward: pat?.wardDetails?.ward || "",
+    bedNumber: pat?.wardDetails?.bedNumber || "",
+    diagnosis: pat?.diagnosis?.diagnosisDetails || "",
     presentingComplaints: "",
     physicalFindings: "",
     investigations: "",
@@ -117,16 +138,25 @@ export const PatientProfile = () => {
     operationProcedureDetails: "",
     opdFindings: "",
     courseInHospital: "",
-    statusOnDischarge: "",
+    statusOnDischarge: pat?.statusOnDischarge || pat?.status || "Under Treatment",
     doctorComments: "",
     advice: "",
     medications: [
-      { medicine: "", dosage: "", frequency: "", duration: "", instructions: "" },
+      { medicine: "", dosage: "", frequency: "Once Daily (OD)", duration: "", instructions: "" },
     ],
     followUpDate: "",
     followUpInstructions: "",
     histopathologyDetails: "",
   });
+
+  const [showAddVisitModal, setShowAddVisitModal] = useState(false);
+  const [isSubmittingVisit, setIsSubmittingVisit] = useState(false);
+  const [visitForm, setVisitForm] = useState(getInitialVisitForm(null));
+
+  const handleOpenAddVisitModal = () => {
+    setVisitForm(getInitialVisitForm(patient));
+    setShowAddVisitModal(true);
+  };
 
   const loadAllData = useCallback(async () => {
     setLoading(true);
@@ -161,9 +191,14 @@ export const PatientProfile = () => {
     loadAllData();
   }, [loadAllData]);
 
-  const handlePrintFullReport = () => {
+  // Open Single-Page A4 Discharge Dossier Preview Modal first
+  const handlePrintDossier = () => {
     setSelectedVisit(null);
-    window.print();
+    setShowDischargeSlip(true);
+  };
+
+  const handlePrintFullReport = () => {
+    handlePrintDossier();
   };
 
   const handlePrintVisitReport = (visit) => {
@@ -206,8 +241,15 @@ export const PatientProfile = () => {
 
     setIsSubmittingVisit(true);
     try {
+      const cleanMedications = (visitForm.medications || []).filter(
+        (m) => m && m.medicine && typeof m.medicine === "string" && m.medicine.trim() !== ""
+      );
+
       const payload = {
         ...visitForm,
+        visitDate: visitForm.visitDate || new Date().toISOString().split("T")[0],
+        visitType: visitForm.visitType || "OPD",
+        medications: cleanMedications,
         followUp: {
           date: visitForm.followUpDate,
           instructions: visitForm.followUpInstructions,
@@ -221,11 +263,13 @@ export const PatientProfile = () => {
       if (res.success) {
         showToast(`Visit #${res.data?.visitNumber || ""} recorded successfully`, "success");
         setShowAddVisitModal(false);
+        setVisitForm(getInitialVisitForm(patient));
         loadAllData();
       }
     } catch (err) {
       console.error("Add visit error:", err);
-      showToast("Failed to record new visit", "error");
+      const errMsg = err.response?.data?.message || err.message || "Failed to record new visit";
+      showToast(errMsg, "error");
     } finally {
       setIsSubmittingVisit(false);
     }
@@ -236,8 +280,9 @@ export const PatientProfile = () => {
     if (!files || files.length === 0) return;
     try {
       for (const item of files) {
-        if (item.rawFile) {
-          await uploadService.uploadCategoryDocument(patient._id, item.rawFile, category);
+        const raw = item.rawFile || (item instanceof File ? item : null);
+        if (raw) {
+          await uploadService.uploadCategoryDocument(patient._id, raw, category);
         }
       }
       showToast("Clinical document uploaded successfully", "success");
@@ -293,7 +338,8 @@ export const PatientProfile = () => {
       }
     } catch (err) {
       console.error("Delete visit error:", err);
-      showToast("Failed to delete visit record", "error");
+      const errMsg = err.response?.data?.message || err.message || "Failed to delete visit record";
+      showToast(errMsg, "error");
     } finally {
       setIsDeletingVisit(false);
     }
@@ -336,6 +382,54 @@ export const PatientProfile = () => {
     ? patient.medications
     : (visits[0]?.medications || []);
 
+  const latestVisit = visits[0] || {};
+  const isDischarged = (patient.status === "Discharged" || patient.statusOnDischarge === "Discharged");
+  const rawAddress = contact.address || "";
+  const addressParts = [
+    contact.address,
+    contact.city,
+    contact.state ? (contact.pincode ? `${contact.state} - ${contact.pincode}` : contact.state) : contact.pincode
+  ].filter(Boolean);
+  const fullAddress = addressParts.length > 0 ? addressParts.join(", ") : "—";
+  const addressText = fullAddress;
+
+  const doaText = admission.admissionDate || (patient.createdAt ? new Date(patient.createdAt).toISOString().split("T")[0] : "—");
+  const dodText = admission.dischargeDate || (isDischarged ? (patient.updatedAt ? new Date(patient.updatedAt).toISOString().split("T")[0] : "Discharged") : (patient.status || "Active Inpatient"));
+
+  const doctorInchargeText = doctorDetails.doctorName ? `Dr. ${doctorDetails.doctorName}` : "Attending Consultant";
+  const deptNameText = doctorDetails.departmentName || "Neurosurgery";
+  const assistingDocText = doctorDetails.assistingDoctor ? `Dr. ${doctorDetails.assistingDoctor}` : (doctorDetails.doctorName ? `Dr. ${doctorDetails.doctorName}` : "Resident Incharge");
+
+  let doo1Text = treatment.operationDate || latestVisit.operationDate || "";
+  if (!doo1Text && treatment.operationProcedureDetails) {
+    const match = treatment.operationProcedureDetails.match(/\b\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}\b/);
+    if (match) doo1Text = match[0];
+  }
+  if (!doo1Text) doo1Text = "—";
+
+  const finalDiagnosisText = diagnosis.diagnosisDetails || latestVisit.diagnosis || "Under clinical evaluation";
+  const complaintsText = diagnosis.presentingComplaints || latestVisit.presentingComplaints || "Admitted for clinical evaluation and observation.";
+  const physicalFindingsText = diagnosis.physicalFindings || latestVisit.physicalFindings || "Vitals within normal limits, neurological parameters stable.";
+  const investigationsText = patient.investigationDetails || latestVisit.investigations || latestVisit.investigation || patient.histopathologyDetails || "Routine baseline investigations conducted.";
+  const treatmentText = treatment.operationProcedureDetails || treatment.treatmentDetails || latestVisit.operationProcedureDetails || latestVisit.treatmentDetails || "Conservative inpatient medical management.";
+  const opFindingText = patient.opdFindings || latestVisit.opdFindings || "Non-operative / Clinical observations stable.";
+  const courseText = patient.courseInHospital || latestVisit.courseInHospital || "Managed conservatively with clinical monitoring; vital signs remained stable throughout hospital stay.";
+
+  const rawStatus = patient.statusOnDischarge || patient.status || latestVisit.statusOnDischarge || latestVisit.status || "Admitted";
+  let printStatusText = rawStatus;
+  if (rawStatus === "Admitted") {
+    printStatusText = "Active Inpatient - Under clinical observation";
+  } else if (rawStatus === "Discharged") {
+    printStatusText = "Discharged - Stable condition, orally accepting, self voiding";
+  } else if (rawStatus === "Under Treatment") {
+    printStatusText = "Under Treatment - Stable progression";
+  }
+
+  const commentsText = patient.doctorComments || latestVisit.doctorComments || "To attend outpatient OPD consultation as scheduled.";
+  const followUpDateText = followUp.date || latestVisit.followUpDate || latestVisit.followUp?.date || "";
+  const followUpInstText = followUp.instructions || latestVisit.followUpInstructions || latestVisit.followUp?.instructions || "Report to OPD for review with all investigation reports.";
+  const histoText = patient.histopathologyDetails || latestVisit.histopathologyDetails || "Awaited";
+
   // Filtered Visits
   const filteredVisits = visits.filter((v) => {
     const matchesType = visitTypeFilter === "All" || v.visitType === visitTypeFilter;
@@ -360,30 +454,279 @@ export const PatientProfile = () => {
       </div>
 
       {/* =========================================================================
-          PRINT-ONLY OFFICIAL HOSPITAL HEADER (SHOWN ONLY DURING PRINTING)
+          PRINT-ONLY OFFICIAL DISCHARGE SUMMARY (STRICTLY 1-PAGE A4 MATCHING IMAGE 2)
       ========================================================================= */}
-      <div className="hidden print:block mb-6 p-4 border-b-2 border-slate-900 text-slate-900">
-        <div className="flex items-center justify-between pb-3">
-          <div>
-            <h1 className="text-2xl font-black uppercase tracking-tight">Patient Record Management System</h1>
-            <p className="text-xs text-slate-600 font-medium">DigiCoders Hospital Network • Inpatient & Outpatient Clinical Dossier</p>
-          </div>
-          <div className="text-right">
-            <span className="text-xs text-slate-500 font-bold uppercase block">CR NUMBER</span>
-            <span className="text-xl font-mono font-black text-slate-900">{patient.crNo}</span>
+      <div className="hidden print:block text-slate-900 bg-white p-0 m-0 w-full text-[9px] leading-[1.25]">
+        <style>{`
+          @media print {
+            @page {
+              size: A4 portrait;
+              margin: 6mm 8mm;
+            }
+            html, body {
+              height: 100% !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              background: white !important;
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+            }
+          }
+        `}</style>
+
+        {/* 1. DOCUMENT HEADER */}
+        <div className="text-center border-b border-black pb-1.5 mb-1.5">
+          <h1 className="text-sm font-extrabold uppercase tracking-tight">Discharge Summary</h1>
+          <h2 className="text-xs font-bold uppercase tracking-tight mt-0.5">
+            DEPARTMENT OF {deptNameText.toUpperCase()}
+          </h2>
+          <h3 className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-800">
+            PATIENT RECORD MANAGEMENT SYSTEM
+          </h3>
+          <p className="text-[8.5px] font-bold uppercase tracking-wider mt-0.5 text-slate-700">
+            NOT FOR MEDICOLEGAL PURPOSE
+          </p>
+        </div>
+
+        {/* 2. PATIENT DEMOGRAPHICS & ADMISSION GRID (ONLY REAL DATABASE FIELDS) */}
+        <div className="text-[8.5px] leading-tight mb-1.5 border-b border-black pb-1.5">
+          <div className="grid grid-cols-12 gap-x-2 gap-y-0.5">
+            {/* Row 1 */}
+            <div className="col-span-4 flex items-baseline gap-1">
+              <span className="font-bold">Patient Name:</span>
+              <span className="font-bold uppercase truncate">{personal.name ? personal.name.toUpperCase() : "—"}</span>
+            </div>
+            <div className="col-span-3 flex items-baseline gap-1">
+              <span className="font-bold">Age / Gender:</span>
+              <span>{personal.age ?? "—"} Yrs / {personal.gender || "—"}</span>
+            </div>
+            <div className="col-span-3 flex items-baseline gap-1">
+              <span className="font-bold">CR No.:</span>
+              <span className="font-mono font-bold">{patient.crNo || "—"}</span>
+            </div>
+            <div className="col-span-2 flex items-baseline gap-1">
+              <span className="font-bold">IP No.:</span>
+              <span className="font-mono">{patient.ipNo || hospital.ipNumber || hospital.hospitalNumber || "—"}</span>
+            </div>
+
+            {/* Row 2 */}
+            <div className="col-span-4 flex items-baseline gap-1">
+              <span className="font-bold">Father/Guardian:</span>
+              <span className="uppercase truncate">{personal.fatherGuardianName ? personal.fatherGuardianName.toUpperCase() : "—"}</span>
+            </div>
+            <div className="col-span-3 flex items-baseline gap-1">
+              <span className="font-bold">Mobile No.:</span>
+              <span className="font-mono">{contact.mobile || "—"}</span>
+            </div>
+            <div className="col-span-5 flex items-baseline gap-1">
+              <span className="font-bold">Attending Doctor:</span>
+              <span className="uppercase truncate">{doctorInchargeText}</span>
+            </div>
+
+            {/* Row 3 */}
+            <div className="col-span-4 flex items-baseline gap-1">
+              <span className="font-bold">Ward / Bed:</span>
+              <span>{wardDetails.ward || "—"}{wardDetails.bedNumber ? ` / Bed: ${wardDetails.bedNumber}` : ""}</span>
+            </div>
+            <div className="col-span-3 flex items-baseline gap-1">
+              <span className="font-bold">DOA:</span>
+              <span>{doaText}</span>
+            </div>
+            <div className="col-span-3 flex items-baseline gap-1">
+              <span className="font-bold">DOD:</span>
+              <span>{dodText}</span>
+            </div>
+            <div className="col-span-2 flex items-baseline gap-1">
+              <span className="font-bold">Status:</span>
+              <span className="uppercase font-semibold">{printStatusText}</span>
+            </div>
+
+            {/* Row 4: Full Address */}
+            <div className="col-span-12 flex items-baseline gap-1 pt-0.5">
+              <span className="font-bold shrink-0">Residential Address:</span>
+              <span className="truncate">{fullAddress}</span>
+            </div>
           </div>
         </div>
-        <div className="flex items-center justify-between text-[11px] text-slate-600 pt-2 border-t border-slate-200">
-          <span>Patient: <strong>{personal.name}</strong> ({personal.age} Yrs / {personal.gender})</span>
-          <span>Doctor: <strong>{doctorDetails.doctorName}</strong> ({doctorDetails.departmentName})</span>
-          <span>Date: <strong>{new Date().toLocaleDateString("en-IN")}</strong></span>
+
+        {/* 3. TWO-COLUMN CLINICAL SECTION */}
+        <div className="grid grid-cols-2 gap-x-3 border-b border-black pb-1.5 mb-1.5 text-[8.2px] leading-tight">
+          {/* LEFT COLUMN: Diagnosis, Complaints, Physical Exam, Investigations */}
+          <div className="space-y-1.5 border-r border-slate-300 pr-2">
+            <div>
+              <h4 className="font-bold underline uppercase text-[8.5px]">Final Diagnosis:</h4>
+              <p className="mt-0.5 whitespace-pre-line font-medium">
+                {finalDiagnosisText}
+              </p>
+            </div>
+
+            <div>
+              <h4 className="font-bold uppercase text-[8.5px]">Presenting Complaints:</h4>
+              <p className="mt-0.5 whitespace-pre-line">
+                {complaintsText}
+              </p>
+            </div>
+
+            <div>
+              <h4 className="font-bold uppercase text-[8.5px]">Physical Findings / Clinical Examination:</h4>
+              <p className="mt-0.5 whitespace-pre-line">
+                {physicalFindingsText}
+              </p>
+            </div>
+
+            <div>
+              <h4 className="font-bold uppercase text-[8.5px]">Investigations & Diagnostic Reports:</h4>
+              <p className="mt-0.5 whitespace-pre-line">
+                {investigationsText}
+              </p>
+            </div>
+          </div>
+
+          {/* RIGHT COLUMN: Treatment, Procedures, Findings, Course, Status, Comments */}
+          <div className="space-y-1.5 pl-1">
+            <div>
+              <h4 className="font-bold uppercase text-[8.5px]">Treatment & Medical Management:</h4>
+              <p className="mt-0.5 whitespace-pre-line">
+                {treatmentText}
+              </p>
+            </div>
+
+            {treatment.operationProcedureDetails && (
+              <div>
+                <h4 className="font-bold uppercase text-[8.5px]">Operation / Procedure Details:</h4>
+                <p className="mt-0.5 whitespace-pre-line">
+                  {treatment.operationProcedureDetails}
+                </p>
+              </div>
+            )}
+
+            <div>
+              <h4 className="font-bold uppercase text-[8.5px]">OPD / Operative Findings:</h4>
+              <p className="mt-0.5 whitespace-pre-line">
+                {opFindingText}
+              </p>
+            </div>
+
+            <div>
+              <h4 className="font-bold uppercase text-[8.5px]">Course in Hospital:</h4>
+              <p className="mt-0.5 whitespace-pre-line">
+                {courseText}
+              </p>
+            </div>
+
+            <div>
+              <h4 className="font-bold uppercase text-[8.5px]">Condition on Discharge:</h4>
+              <p className="mt-0.5 whitespace-pre-line">
+                {printStatusText}
+              </p>
+            </div>
+
+            {commentsText !== "—" && (
+              <div>
+                <h4 className="font-bold uppercase text-[8.5px]">Doctor Comments:</h4>
+                <p className="mt-0.5 whitespace-pre-line">
+                  {commentsText}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 4. PRESCRIBED DISCHARGE MEDICATIONS & ADVICE */}
+        <div className="border-b border-black pb-1.5 mb-1.5 text-[8.2px] leading-tight">
+          <h4 className="font-bold uppercase text-[8.5px] mb-0.5">Prescribed Discharge Medications & Advice:</h4>
+          {medicationsList && medicationsList.length > 0 && medicationsList.some(m => m && m.medicine) ? (
+            <div className="grid grid-cols-1 gap-0.5">
+              {medicationsList.filter(m => m && m.medicine).map((m, idx) => (
+                <div key={idx} className="flex items-baseline gap-1 text-[8px]">
+                  <span className="font-bold">{idx + 1}.</span>
+                  <span className="font-bold uppercase">{m.medicine}</span>
+                  {m.dosage && <span>({m.dosage})</span>}
+                  {m.frequency && <span>— {m.frequency}</span>}
+                  {m.duration && <span>— For {m.duration}</span>}
+                  {m.instructions && <span className="italic">[{m.instructions}]</span>}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[8px] text-slate-700">
+              Take adequate rest. Follow routine dietary precautions and supportive therapy as advised.
+            </p>
+          )}
+          {patient.dischargeRemarks && (
+            <div className="mt-0.5 text-[8px]">
+              <span className="font-bold">Discharge Remarks / Special Instructions: </span>
+              <span>{patient.dischargeRemarks}</span>
+            </div>
+          )}
+        </div>
+
+        {/* 5. FOLLOW-UP & HISTOPATHOLOGY */}
+        <div className="grid grid-cols-2 gap-x-3 text-[8px] leading-tight mb-1.5 border-b border-black pb-1.5">
+          <div>
+            <h4 className="font-bold underline uppercase text-[8.5px]">Follow-Up & OPD Review:</h4>
+            <p className="mt-0.5">
+              <span className="font-semibold">Review Date: </span>
+              <span className="font-bold">{followUpDateText ? followUpDateText.toUpperCase() : "AS ADVISED BY CONSULTANT"}</span>
+            </p>
+            <p className="mt-0.5">
+              <span className="font-semibold">OPD Schedule: </span>
+              <span>{deptNameText.toUpperCase()} OPD (Between 09:00 AM to 12:00 PM)</span>
+            </p>
+            {followUpInstText && (
+              <p className="mt-0.5 text-slate-700">
+                <span className="font-semibold">Instructions: </span>
+                <span>{followUpInstText}</span>
+              </p>
+            )}
+          </div>
+
+          <div>
+            <h4 className="font-bold underline uppercase text-[8.5px]">Histopathology / Biopsy:</h4>
+            <p className="mt-0.5">
+              <span className="font-bold uppercase">{histoText}</span>
+            </p>
+          </div>
+        </div>
+
+        {/* 6. SIGNATURES */}
+        <div className="grid grid-cols-2 gap-4 text-center text-[8.5px] pt-2 mb-1.5">
+          <div>
+            <div className="border-t border-black pt-1 font-bold uppercase">
+              Signature of Treating Consultant / Incharge
+            </div>
+            <p className="text-[7.5px] text-slate-600 mt-0.5">{doctorInchargeText}</p>
+            <p className="text-[7px] text-slate-500">Department of {deptNameText}</p>
+          </div>
+          <div>
+            <div className="border-t border-black pt-1 font-bold uppercase">
+              Signature of Resident / Medical Officer
+            </div>
+            <p className="text-[7.5px] text-slate-600 mt-0.5">{assistingDocText}, {deptNameText}</p>
+            <p className="text-[7px] text-slate-500">Department of {deptNameText}</p>
+          </div>
+        </div>
+
+        {/* 7. DISCLAIMER BOX */}
+        <div className="border border-black p-1 text-center text-[7px] font-bold uppercase tracking-tight mb-1.5">
+          REIMBURSEMENT CLAIMS IF ANY SHOULD BE SUBMITTED FOR VERIFICATION WITH REQUIRED DOCUMENTS WITHIN 30 DAYS OF DISCHARGE OR THEY WILL NOT BE ENTERTAINED.
+        </div>
+
+        {/* 8. FOOTER WITH DYNAMIC BASE URL & DATE */}
+        <div className="flex items-center justify-between text-[7px] text-slate-600 font-mono">
+          <span className="truncate max-w-[75%]">
+            {typeof window !== "undefined"
+              ? `${window.location.origin}/patients/${patient._id}?cr=${encodeURIComponent(patient.crNo || "")}`
+              : `http://localhost:5173/patients/${patient._id}?cr=${encodeURIComponent(patient.crNo || "")}`}
+          </span>
+          <span>{new Date().toLocaleDateString("en-GB")}</span>
         </div>
       </div>
 
       {/* =========================================================================
-          PATIENT HERO HEADER CARD
+          PATIENT HERO HEADER CARD (SCREEN ONLY)
       ========================================================================= */}
-      <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-7 shadow-[0_2px_14px_rgba(10,80,180,0.04)] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 print:border-none print:shadow-none print:p-0">
+      <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-7 shadow-[0_2px_14px_rgba(10,80,180,0.04)] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 print:hidden">
         <div className="flex items-center gap-4 sm:gap-5 flex-1 overflow-hidden">
           {/* Avatar with Status Ring */}
           <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-[#0a6cf0] to-[#0095ff] text-white flex items-center justify-center font-black text-xl sm:text-2xl shrink-0 shadow-md shadow-blue-500/20 border-2 border-white">
@@ -452,14 +795,14 @@ export const PatientProfile = () => {
             title="Single Page A4 Discharge Summary & Print"
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Discharge Slip (A4)</span>
+            <span>Discharge Slip</span>
           </button>
 
           <Button
             variant="view"
             size="sm"
             icon={Plus}
-            onClick={() => setShowAddVisitModal(true)}
+            onClick={handleOpenAddVisitModal}
             className="cursor-pointer"
           >
             Record Visit
@@ -480,8 +823,9 @@ export const PatientProfile = () => {
             variant="print"
             size="sm"
             icon={Printer}
-            onClick={handlePrintFullReport}
+            onClick={() => setShowDischargeSlip(true)}
             className="cursor-pointer"
+            title="Preview & Print Single-Page Discharge Dossier"
           >
             Print Dossier
           </Button>
@@ -503,7 +847,7 @@ export const PatientProfile = () => {
       ========================================================================= */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto print:hidden">
         {[
-          { id: "dossier", label: "Clinical Dossier (All 25 Fields)", icon: Activity },
+          { id: "dossier", label: "Clinical Dossier", icon: Activity },
           { id: "timeline", label: `Visit Timeline (${visits.length})`, icon: History },
           { id: "medications", label: `Medication Regimen (${medicationsList.length})`, icon: Pill },
           { id: "documents", label: `Scans & Files (${documents.length})`, icon: FileImage },
@@ -513,7 +857,7 @@ export const PatientProfile = () => {
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleTabChange(tab.id)}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${isActive
                   ? "bg-gradient-to-r from-[#0a6cf0] to-[#0095ff] text-white shadow-md shadow-blue-500/20"
                   : "bg-white text-slate-600 border border-slate-200/80 hover:bg-slate-50"
@@ -530,7 +874,7 @@ export const PatientProfile = () => {
           TAB 1: COMPREHENSIVE CLINICAL DOSSIER (ALL 25 PROPOSAL FIELDS)
       ========================================================================= */}
       {(activeTab === "dossier" || typeof window === "undefined") && (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-6 print:hidden">
 
           {/* ROW 1: PERSONAL & CONTACT + HOSPITAL ALLOCATION */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -542,7 +886,7 @@ export const PatientProfile = () => {
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-slate-900">Patient Personal Details & Contact</h2>
-                  <p className="text-[11px] text-slate-500">Demographic parameters & residential address (Points 5, 6)</p>
+                  <p className="text-[11px] text-slate-500">Demographic parameters & residential address</p>
                 </div>
               </div>
 
@@ -588,7 +932,7 @@ export const PatientProfile = () => {
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-slate-900">Hospital Details & Ward Allocation</h2>
-                  <p className="text-[11px] text-slate-500">Treating team, admission dates & status (Points 4, 7, 8, 9, 10, 11)</p>
+                  <p className="text-[11px] text-slate-500">Treating team, admission dates & status</p>
                 </div>
               </div>
 
@@ -645,7 +989,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col gap-2.5">
               <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
                 <HeartPulse className="w-4 h-4 text-rose-500" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Diagnosis Details (Point 12)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Diagnosis Details</h3>
               </div>
               <p className="text-xs font-bold text-slate-900 leading-relaxed bg-rose-50/50 p-3 rounded-xl border border-rose-100">
                 {diagnosis.diagnosisDetails || "Clinical diagnosis under ongoing evaluation."}
@@ -656,7 +1000,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col gap-2.5">
               <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
                 <AlertCircle className="w-4 h-4 text-amber-500" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Presenting Complaints (Point 13)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Presenting Complaints</h3>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed bg-amber-50/40 p-3 rounded-xl border border-amber-100">
                 {diagnosis.presentingComplaints || "No acute presenting complaints recorded."}
@@ -667,7 +1011,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col gap-2.5">
               <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
                 <Activity className="w-4 h-4 text-[#0a6cf0]" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Physical Findings & Vitals (Point 14)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Physical Findings & Vitals</h3>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed bg-[#f0f6fe] p-3 rounded-xl border border-blue-100">
                 {diagnosis.physicalFindings || "General examination and vital parameters stable."}
@@ -681,7 +1025,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col gap-2.5">
               <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
                 <Stethoscope className="w-4 h-4 text-teal-600" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">OPD Findings (Point 19)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">OPD Findings</h3>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed bg-teal-50/40 p-3 rounded-xl border border-teal-100">
                 {patient.opdFindings || "Consultation chamber observations documented during outpatient review."}
@@ -692,7 +1036,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col gap-2.5">
               <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
                 <FileText className="w-4 h-4 text-cyan-600" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Investigation Details (Point 15)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Investigation Details</h3>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed bg-cyan-50/40 p-3 rounded-xl border border-cyan-100">
                 {patient.investigationDetails || "Routine pathology, radiology and ECG reports logged in patient record."}
@@ -703,7 +1047,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col gap-2.5">
               <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
                 <BedDouble className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Course in Hospital (Point 20)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Course in Hospital</h3>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed bg-indigo-50/40 p-3 rounded-xl border border-indigo-100">
                 {patient.courseInHospital || "Inpatient stay monitored without clinical adverse events."}
@@ -717,7 +1061,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs flex flex-col gap-3">
               <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
                 <HeartPulse className="w-4 h-4 text-[#0a6cf0]" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Treatment Details (Point 16)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Treatment Details</h3>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-200">
                 {treatment.treatmentDetails || "Medical conservative drug therapy and symptomatic protocols implemented."}
@@ -728,7 +1072,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs flex flex-col gap-3">
               <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
                 <Activity className="w-4 h-4 text-emerald-600" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Operation / Procedure Details (Point 17)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Operation / Procedure Details</h3>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-200">
                 {treatment.operationProcedureDetails || "No surgical or major interventional procedures recorded for this episode."}
@@ -744,7 +1088,7 @@ export const PatientProfile = () => {
                   <Pill className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">Advice & Medication Details (Point 23 - Rx Table)</h2>
+                  <h2 className="text-sm font-bold text-slate-900">Advice & Medication Details</h2>
                   <p className="text-[11px] text-slate-500">Prescribed pharmaceuticals, dosage, frequency & instructions</p>
                 </div>
               </div>
@@ -791,7 +1135,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col gap-2.5">
               <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
                 <Stethoscope className="w-4 h-4 text-purple-600" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Doctor's Comments (Point 22)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Doctor's Comments</h3>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed bg-purple-50/40 p-3 rounded-xl border border-purple-100">
                 {patient.doctorComments || "Patient clinically stable. Advised compliance with therapy and lifestyle modifications."}
@@ -802,7 +1146,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col gap-2.5">
               <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
                 <Microscope className="w-4 h-4 text-amber-600" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Histopathology Details (Point 25)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Histopathology Details</h3>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed bg-amber-50/40 p-3 rounded-xl border border-amber-100">
                 {patient.histopathologyDetails || "No tissue biopsy specimen submitted or pending laboratory evaluation."}
@@ -813,7 +1157,7 @@ export const PatientProfile = () => {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col gap-2.5">
               <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
                 <Clock className="w-4 h-4 text-emerald-600" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Follow-up Details (Point 24)</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">Follow-up Details</h3>
               </div>
               <div className="p-3 rounded-xl bg-emerald-50/40 border border-emerald-100 flex flex-col gap-1.5 text-xs">
                 <div>
@@ -844,7 +1188,7 @@ export const PatientProfile = () => {
                   <FileImage className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">Uploaded Medical Images & Scans (Point 18)</h2>
+                  <h2 className="text-sm font-bold text-slate-900">Uploaded Medical Images & Scans</h2>
                   <p className="text-[11px] text-slate-500">Radiology X-Rays, Angiograms, Ultrasound Scans & PDFs</p>
                 </div>
               </div>
@@ -852,7 +1196,7 @@ export const PatientProfile = () => {
                 variant="outline"
                 size="sm"
                 icon={Upload}
-                onClick={() => setActiveTab("documents")}
+                onClick={() => handleTabChange("documents")}
                 className="cursor-pointer text-xs"
               >
                 Upload Scans
@@ -870,12 +1214,12 @@ export const PatientProfile = () => {
                   const isPdf = doc.mimeType === "application/pdf" || doc.originalName?.endsWith(".pdf");
 
                   return (
-                    <a
+                    <button
+                      type="button"
                       key={doc._id}
-                      href={fileUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-sky-400 hover:shadow-xs transition-all flex flex-col items-center text-center gap-2 group"
+                      onClick={() => setPreviewFile(doc)}
+                      className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-sky-400 hover:shadow-xs transition-all flex flex-col items-center text-center gap-2 group cursor-pointer w-full text-left"
+                      title={`Click to view ${doc.originalName}`}
                     >
                       {isPdf ? (
                         <div className="w-10 h-10 rounded-lg bg-red-100 text-red-600 flex items-center justify-center">
@@ -892,7 +1236,7 @@ export const PatientProfile = () => {
                       <span className="text-[10px] text-slate-400 font-mono">
                         {(doc.size / 1024 / 1024).toFixed(1)} MB
                       </span>
-                    </a>
+                    </button>
                   );
                 })}
               </div>
@@ -922,7 +1266,7 @@ export const PatientProfile = () => {
           TAB 2: VISITS TIMELINE & MEDICAL HISTORY (MODULE 7 INTEGRATION)
       ========================================================================= */}
       {activeTab === "timeline" && (
-        <div className="flex flex-col gap-4 animate-fade-in">
+        <div className="flex flex-col gap-4 animate-fade-in print:hidden">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs">
             <div className="flex items-center gap-3 w-full sm:w-auto">
               <Input
@@ -939,7 +1283,7 @@ export const PatientProfile = () => {
                 className="w-40"
               />
             </div>
-            <Button variant="primary" size="sm" icon={Plus} onClick={() => setShowAddVisitModal(true)}>
+            <Button variant="primary" size="sm" icon={Plus} onClick={handleOpenAddVisitModal}>
               Record New Visit
             </Button>
           </div>
@@ -983,12 +1327,12 @@ export const PatientProfile = () => {
                               Print
                             </Button>
                             <Button
-                              variant="danger"
+                              variant="delete"
                               size="xs"
                               icon={Trash2}
                               onClick={() => setDeleteVisitCandidate(v)}
-                              title="Delete Visit Episode"
-                              className="bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white border border-rose-200 cursor-pointer"
+                              title="Delete Visit Record"
+                              className="cursor-pointer font-bold"
                             >
                               Delete
                             </Button>
@@ -1027,49 +1371,52 @@ export const PatientProfile = () => {
           TAB 3: MEDICATIONS REGIMEN
       ========================================================================= */}
       {activeTab === "medications" && (
-        <Card title="Active Medication Regimen (Rx Table)" subtitle="Consolidated pharmaceuticals and dosages prescribed to patient">
-          {medicationsList.length === 0 ? (
-            <EmptyState
-              icon={Pill}
-              title="No Medications on Record"
-              description="No prescription drugs have been entered for this patient."
-            />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#f0f6fe] border-b border-blue-100 text-slate-600 font-bold uppercase">
-                  <tr>
-                    <th className="p-3.5 whitespace-nowrap">#</th>
-                    <th className="p-3.5 whitespace-nowrap">Medicine Name</th>
-                    <th className="p-3.5 whitespace-nowrap">Dosage</th>
-                    <th className="p-3.5 whitespace-nowrap">Frequency</th>
-                    <th className="p-3.5 whitespace-nowrap">Duration</th>
-                    <th className="p-3.5 whitespace-nowrap">Special Instructions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
-                  {medicationsList.map((med, idx) => (
-                    <tr key={idx} className="hover:bg-blue-50/50">
-                      <td className="p-3.5 font-mono font-bold text-slate-400 whitespace-nowrap">{idx + 1}</td>
-                      <td className="p-3.5 font-bold text-slate-900 whitespace-nowrap">{med.medicine}</td>
-                      <td className="p-3.5 font-semibold text-[#0a6cf0] whitespace-nowrap">{med.dosage}</td>
-                      <td className="p-3.5 whitespace-nowrap">{med.frequency}</td>
-                      <td className="p-3.5 whitespace-nowrap">{med.duration}</td>
-                      <td className="p-3.5 text-slate-600 whitespace-nowrap">{med.instructions || "After meals"}</td>
+        <div className="print:hidden">
+          <Card title="Active Medication Regimen (Rx Table)" subtitle="Consolidated pharmaceuticals and dosages prescribed to patient">
+            {medicationsList.length === 0 ? (
+              <EmptyState
+                icon={Pill}
+                title="No Medications on Record"
+                description="No prescription drugs have been entered for this patient."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#f0f6fe] border-b border-blue-100 text-slate-600 font-bold uppercase">
+                    <tr>
+                      <th className="p-3.5 whitespace-nowrap">#</th>
+                      <th className="p-3.5 whitespace-nowrap">Medicine Name</th>
+                      <th className="p-3.5 whitespace-nowrap">Dosage</th>
+                      <th className="p-3.5 whitespace-nowrap">Frequency</th>
+                      <th className="p-3.5 whitespace-nowrap">Duration</th>
+                      <th className="p-3.5 whitespace-nowrap">Special Instructions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {medicationsList.map((med, idx) => (
+                      <tr key={idx} className="hover:bg-blue-50/50">
+                        <td className="p-3.5 font-mono font-bold text-slate-400 whitespace-nowrap">{idx + 1}</td>
+                        <td className="p-3.5 font-bold text-slate-900 whitespace-nowrap">{med.medicine}</td>
+                        <td className="p-3.5 font-semibold text-[#0a6cf0] whitespace-nowrap">{med.dosage}</td>
+                        <td className="p-3.5 whitespace-nowrap">{med.frequency}</td>
+                        <td className="p-3.5 whitespace-nowrap">{med.duration}</td>
+                        <td className="p-3.5 text-slate-600 whitespace-nowrap">{med.instructions || "After meals"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
       )}
 
       {/* =========================================================================
           TAB 4: MEDICAL DOCUMENTS & SCANS
       ========================================================================= */}
       {activeTab === "documents" && (
-        <Card title="Diagnostic Scans & Document Archive" subtitle="Radiology X-Rays, CT Scans, Pathology Reports & PDFs">
+        <div className="print:hidden">
+          <Card title="Diagnostic Scans & Document Archive" subtitle="Radiology X-Rays, CT Scans, Pathology Reports & PDFs">
           <div className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
               <div className="flex items-center gap-2">
@@ -1105,19 +1452,24 @@ export const PatientProfile = () => {
                   const isPdf = doc.mimeType === "application/pdf" || doc.originalName?.endsWith(".pdf");
 
                   return (
-                    <div key={doc._id} className="p-3.5 bg-white border border-slate-200 rounded-2xl flex items-center justify-between shadow-xs hover:border-blue-300 transition-all">
-                      <div className="flex items-center gap-3 overflow-hidden">
+                    <div
+                      key={doc._id}
+                      onClick={() => setPreviewFile(doc)}
+                      className="p-3.5 bg-white border border-slate-200 rounded-2xl flex items-center justify-between shadow-xs hover:border-blue-300 hover:shadow-sm transition-all cursor-pointer group"
+                      title="Click to view file preview"
+                    >
+                      <div className="flex items-center gap-3 overflow-hidden min-w-0 pr-2">
                         {isPdf ? (
-                          <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0 border border-red-200">
+                          <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0 border border-red-200 group-hover:scale-105 transition-transform">
                             <FileText className="w-5 h-5" />
                           </div>
                         ) : (
-                          <div className="w-10 h-10 rounded-xl bg-sky-50 text-[#0a6cf0] flex items-center justify-center shrink-0">
+                          <div className="w-10 h-10 rounded-xl bg-sky-50 text-[#0a6cf0] flex items-center justify-center shrink-0 border border-sky-100 group-hover:scale-105 transition-transform">
                             <FileImage className="w-5 h-5" />
                           </div>
                         )}
                         <div className="truncate">
-                          <p className="text-xs font-bold text-slate-900 truncate">{doc.originalName}</p>
+                          <p className="text-xs font-bold text-slate-900 truncate group-hover:text-[#0a6cf0] transition-colors">{doc.originalName}</p>
                           <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
                             <span className="font-semibold text-[#0a6cf0]">{doc.category || "Other"}</span>
                             <span>•</span>
@@ -1127,17 +1479,23 @@ export const PatientProfile = () => {
                       </div>
 
                       <div className="inline-flex items-center gap-1.5 p-1 bg-slate-50/90 rounded-xl border border-slate-200/70 shadow-2xs shrink-0">
-                        <a
-                          href={fileUrl}
-                          target="_blank"
-                          rel="noreferrer"
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPreviewFile(doc);
+                          }}
                           className={actionBtnStyles.view}
                           title="View Document"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                        </a>
+                        </button>
                         <button
-                          onClick={() => setDeleteDocCandidate(doc)}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteDocCandidate(doc);
+                          }}
                           className={actionBtnStyles.delete}
                           title="Delete File"
                         >
@@ -1151,6 +1509,7 @@ export const PatientProfile = () => {
             )}
           </div>
         </Card>
+        </div>
       )}
 
       {/* =========================================================================
@@ -1338,6 +1697,14 @@ export const PatientProfile = () => {
         isOpen={showDischargeSlip}
         onClose={() => setShowDischargeSlip(false)}
         patient={patient}
+        visits={visits}
+      />
+
+      {/* FULL CLINICAL FILE PREVIEW MODAL */}
+      <FilePreviewModal
+        isOpen={!!previewFile}
+        onClose={() => setPreviewFile(null)}
+        file={previewFile}
       />
     </div>
   );

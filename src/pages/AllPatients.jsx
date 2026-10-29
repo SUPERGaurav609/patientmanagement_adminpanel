@@ -36,6 +36,7 @@ import { Button, actionBtnStyles, actionBadgeBtnStyles } from "../components/ui/
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { getPatientStatus } from "../utils/helpers";
 import { NEUROSURGERY_WARDS } from "../data/clinicalMasterData";
+import DischargePrintModal from "../components/patient/DischargePrintModal";
 
 export const AllPatients = () => {
   const navigate = useNavigate();
@@ -65,6 +66,7 @@ export const AllPatients = () => {
   const [deleteCandidate, setDeleteCandidate] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [copiedCrNo, setCopiedCrNo] = useState(null);
+  const [printDossierCandidate, setPrintDossierCandidate] = useState(null);
 
   // Quick Status change candidate state
   const [statusChangeCandidate, setStatusChangeCandidate] = useState(null);
@@ -823,15 +825,14 @@ export const AllPatients = () => {
                               <History className="w-4 h-4" />
                             </Link>
 
-                            <a
-                              href={reportService.getPatientPdfUrl(patId)}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="Print / Download PDF Case Sheet"
+                            <button
+                              type="button"
+                              onClick={() => setPrintDossierCandidate(patient)}
+                              title="Preview & Print Discharge Dossier (A4)"
                               className={actionBtnStyles.print}
                             >
                               <Printer className="w-4 h-4" />
-                            </a>
+                            </button>
 
                             <button
                               type="button"
@@ -929,14 +930,14 @@ export const AllPatients = () => {
                       >
                         <Edit3 className="w-3.5 h-3.5" /> Edit
                       </Link>
-                      <a
-                        href={reportService.getPatientPdfUrl(patId)}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => setPrintDossierCandidate(patient)}
                         className={actionBadgeBtnStyles.print}
+                        title="Preview & Print Discharge Slip"
                       >
                         <Printer className="w-3.5 h-3.5" /> Print
-                      </a>
+                      </button>
                       <button
                         type="button"
                         onClick={() => setDeleteCandidate(patient)}
@@ -1078,6 +1079,13 @@ export const AllPatients = () => {
         confirmText={isDeleting ? "Deleting..." : "Delete Record"}
         variant="danger"
         isLoading={isDeleting}
+      />
+
+      {/* DEDICATED SINGLE-PAGE A4 DISCHARGE DOSSIER PREVIEW & PRINT MODAL */}
+      <DischargePrintModal
+        isOpen={!!printDossierCandidate}
+        onClose={() => setPrintDossierCandidate(null)}
+        patient={printDossierCandidate}
       />
     </div>
   );

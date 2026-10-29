@@ -67,12 +67,16 @@ const reportService = {
 
   // Get Server-side PDF URL for Patient Summary Report
   getPatientPdfUrl: (id) => {
-    return `${API_BASE_URL}/reports/patients/${id}/pdf`;
+    const token = localStorage.getItem("token");
+    const query = token ? `?token=${encodeURIComponent(token)}` : "";
+    return `${API_BASE_URL}/reports/patients/${id}/pdf${query}`;
   },
 
   // Get Server-side PDF URL for Visit Report
   getVisitPdfUrl: (visitId) => {
-    return `${API_BASE_URL}/reports/visits/${visitId}/pdf`;
+    const token = localStorage.getItem("token");
+    const query = token ? `?token=${encodeURIComponent(token)}` : "";
+    return `${API_BASE_URL}/reports/visits/${visitId}/pdf${query}`;
   },
 };
 

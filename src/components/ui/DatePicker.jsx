@@ -1,10 +1,11 @@
-import React from "react";
+import React, { forwardRef } from "react";
 import { Calendar } from "lucide-react";
 import { Input } from "./Input";
 
-export const DatePicker = ({ label, value, onChange, error, required = false, ...props }) => {
+export const DatePicker = forwardRef(({ label, value, onChange, error, required = false, ...props }, ref) => {
   return (
     <Input
+      ref={ref}
       type="date"
       label={label}
       value={value}
@@ -15,4 +16,8 @@ export const DatePicker = ({ label, value, onChange, error, required = false, ..
       {...props}
     />
   );
-};
+});
+
+DatePicker.displayName = "DatePicker";
+
+export default DatePicker;
